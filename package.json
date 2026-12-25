@@ -1,0 +1,32 @@
+{
+  "name": "manjalkaru-superadmin-server",
+  "version": "1.0.0",
+  "description": "ManjalKaru Super Admin Backend (Express + MySQL)",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js",
+    "dev": "nodemon index.js",
+    "setup": "node scripts/setup.js",
+    "reset-password": "node scripts/reset-password.js"
+  },
+  "keywords": [
+    "manjalkaru",
+    "ai",
+    "voice-assistant"
+  ],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "bcryptjs": "^3.0.3",
+    "cors": "^2.8.6",
+    "dotenv": "^18.0.10",
+    "express": "^5.3.0",
+    "jsonwebtoken": "^9.0.3",
+    "mysql2": "^3.11.0",
+    "openai": "^7.72.0"
+  },
+  "devDependencies": {
+    "nodemon": "^3.1.14"
+  }
+}
