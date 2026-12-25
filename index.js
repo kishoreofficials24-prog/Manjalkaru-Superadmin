@@ -1,4 +1,4 @@
-// MANJALKARU SUPER ADMIN BACKEND
+﻿// MANJALKARU SUPER ADMIN BACKEND
 const path = require("path");
 const express = require("express");
 const cors = require("cors");
@@ -20,46 +20,46 @@ app.use("/uploads", express.static(path.join(__dirname, "uploads"), { index: fal
 app.get("/api/health", (req, res) => {
   res.json({ success: true, service: "ManjalKaru Super Admin", status: "online" });
 });
-app.use("/api/auth", require("./routes/auth"));
+app.use("/api/auth", require("./modules/auth/authRoutes"));
 
 // LOGIN REQUIRED FOR EVERYTHING BELOW
 app.use("/api", requireLogin);
 
-app.use("/api/dashboard", require("./routes/dashboard"));
+app.use("/api/dashboard", require("./modules/dashboard/dashboardRoutes"));
 
 // Business management
-app.use("/api/organizations", require("./routes/organizations"));
-app.use("/api/projects", require("./routes/projects"));
-app.use("/api/products", require("./routes/products"));
-app.use("/api/clients", require("./routes/clients"));
-app.use("/api/sales", require("./routes/sales"));
-app.use("/api/leads", require("./routes/leads"));
-app.use("/api/contracts", require("./routes/contracts"));
+app.use("/api/organizations", require("./modules/organizations/organizationsRoutes"));
+app.use("/api/projects", require("./modules/projects/projectsRoutes"));
+app.use("/api/products", require("./modules/products/productsRoutes"));
+app.use("/api/clients", require("./modules/clients/clientsRoutes"));
+app.use("/api/sales", require("./modules/sales/salesRoutes"));
+app.use("/api/leads", require("./modules/leads/leadsRoutes"));
+app.use("/api/contracts", require("./modules/contracts/contractsRoutes"));
 
 // Control center
-app.use("/api/subscriptions", require("./routes/subscriptions"));
-app.use("/api/plans", require("./routes/plans"));
-app.use("/api/features", require("./routes/features"));
-app.use("/api/licenses", require("./routes/licenses"));
-app.use("/api/invoices", require("./routes/invoices"));
+app.use("/api/subscriptions", require("./modules/subscriptions/subscriptionsRoutes"));
+app.use("/api/plans", require("./modules/plans/plansRoutes"));
+app.use("/api/features", require("./modules/features/featuresRoutes"));
+app.use("/api/licenses", require("./modules/licenses/licensesRoutes"));
+app.use("/api/invoices", require("./modules/invoices/invoicesRoutes"));
 
 // Team
-app.use("/api/employees", require("./routes/employees"));
-app.use("/api/roles", require("./routes/roles"));
-app.use("/api/departments", require("./routes/departments"));
+app.use("/api/employees", require("./modules/employees/employeesRoutes"));
+app.use("/api/roles", require("./modules/roles/rolesRoutes"));
+app.use("/api/departments", require("./modules/departments/departmentsRoutes"));
 
 // Operations
-app.use("/api/tickets", require("./routes/tickets"));
-app.use("/api/notifications", require("./routes/notifications"));
-app.use("/api/reports", require("./routes/reports"));
-app.use("/api/activity-logs", require("./routes/activityLogs"));
+app.use("/api/tickets", require("./modules/tickets/ticketsRoutes"));
+app.use("/api/notifications", require("./modules/notifications/notificationsRoutes"));
+app.use("/api/reports", require("./modules/reports/reportsRoutes"));
+app.use("/api/activity-logs", require("./modules/activityLogs/activityLogsRoutes"));
 
 // Settings
-app.use("/api/settings/general", require("./routes/generalSettings"));
-app.use("/api/settings/security", require("./routes/securitySettings"));
-app.use("/api/settings/ai", require("./routes/aiSettings"));
-app.use("/api/integrations", require("./routes/integrations"));
-app.use("/api/ai", require("./routes/aiChat"));
+app.use("/api/settings/general", require("./modules/generalSettings/generalSettingsRoutes"));
+app.use("/api/settings/security", require("./modules/securitySettings/securitySettingsRoutes"));
+app.use("/api/settings/ai", require("./modules/aiSettings/aiSettingsRoutes"));
+app.use("/api/integrations", require("./modules/integrations/integrationsRoutes"));
+app.use("/api/ai", require("./modules/aiChat/aiChatRoutes"));
 
 app.use((req, res) => {
   res.status(404).json({ success: false, message: "API route not found." });
@@ -93,3 +93,4 @@ app.use((error, req, res, next) => {
 app.listen(config.port, () => {
   console.log(`ManjalKaru Super Admin backend is running on http://localhost:${config.port}`);
 });
+
