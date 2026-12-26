@@ -1,21 +1,9 @@
 
 const v = require("../../lib/validate");
 const { logActivity } = require("../../lib/activity");
-const {
-  HttpError,
-  parseId,
-  formatDate,
-  now,
-} = require("../../lib/utils");
+const { HttpError, parseId } = require("../../lib/utils");
 
 const model = require("./plansModel");
-
-const BILLING_CYCLE_OPTIONS = [
-  "Monthly",
-  "Quarterly",
-  "Yearly",
-  "One Time",
-];
 
 const STATUS_OPTIONS = ["Active", "Inactive"];
 
@@ -25,108 +13,66 @@ function asyncHandler(handler) {
   };
 }
 
-// Database row -> JSON used by the Plans & Pricing page
+// Database model -> API response
 function toJson(row) {
+  if (!row) return null;
+
   return {
     id: row.id,
-    planCode: row.plan_code,
     name: row.name,
-    product: row.product,
-    description: row.description || "",
-    billingCycle: row.billing_cycle,
-    price: String(row.price),
-    setupFee: String(row.setup_fee),
-    trialDays: String(row.trial_days),
-    status: row.status,
-    popular: Boolean(row.popular),
-    features:
-      typeof row.features === "string"
-        ? JSON.parse(row.features || "[]")
-        : row.features || [],
-    limits: {
-      users: row.limit_users || "Not specified",
-      transactions: row.limit_transactions || "Not specified",
-      storage: row.limit_storage || "Not specified",
-    },
-    createdAt: formatDate(row.created_at),
+    planName: row.planName || row.name,
+    monthlyPrice: String(row.monthlyPrice),
+    annualPrice: String(row.annualPrice),
+
+    // Compatibility with clients that expect a single price.
+    price: String(row.monthlyPrice),
+
+    features: Array.isArray(row.features) ? row.features : [],
+    status:
+      row.status === "active" ? "Active" : "Inactive",
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
   };
 }
 
-// Request body -> validated data
+// Validate and normalize the request body.
 function readBody(body = {}) {
-  const limits =
-    body.limits && typeof body.limits === "object"
-      ? body.limits
-      : {};
+  const name = v.text(body, "name", "Plan name", {
+    required: true,
+    max: 100,
+  });
 
-  const data = {
-    planCode: v.text(body, "planCode", "Plan code", {
-      required: true,
-      max: 60,
-    }),
+  const monthlyPrice = v.money(
+    body,
+    "monthlyPrice",
+    "Monthly price",
+    { required: true }
+  );
 
-    name: v.text(body, "name", "Plan name", {
-      required: true,
-      max: 150,
-    }),
+  const annualPrice = v.money(
+    body,
+    "annualPrice",
+    "Annual price",
+    { required: true }
+  );
 
-    product: v.text(body, "product", "Product name", {
-      required: true,
-      max: 150,
-    }),
+  const status = v.oneOf(
+    body,
+    "status",
+    "Status",
+    STATUS_OPTIONS,
+    "Active"
+  );
 
-    description: v.text(body, "description", "Description", {
-      max: 5000,
-    }),
+  const features = v.list(body, "features", "Features");
 
-    billingCycle: v.oneOf(
-      body,
-      "billingCycle",
-      "Billing cycle",
-      BILLING_CYCLE_OPTIONS,
-      "Monthly"
-    ),
-
-    price: v.money(body, "price", "Plan price", {
-      required: true,
-    }),
-
-    setupFee: v.money(body, "setupFee", "Setup fee"),
-
-    trialDays: v.int(body, "trialDays", "Trial days", {
-      min: 0,
-      max: 3650,
-    }),
-
-    status: v.oneOf(
-      body,
-      "status",
-      "Status",
-      STATUS_OPTIONS,
-      "Active"
-    ),
-
-    popular: v.bool(body, "popular"),
-
-    features: v.list(body, "features", "Features"),
-
-    limitUsers: v.text(limits, "users", "Maximum users", {
-      max: 60,
-    }),
-
-    limitTransactions: v.text(
-      limits,
-      "transactions",
-      "Transactions",
-      { max: 60 }
-    ),
-
-    limitStorage: v.text(limits, "storage", "Storage", {
-      max: 60,
-    }),
+  return {
+    name,
+    monthlyPrice,
+    annualPrice,
+    status,
+    features,
   };
-
-  return data;
 }
 
 async function findRow(id) {
@@ -134,7 +80,7 @@ async function findRow(id) {
   const row = await model.findById(planId);
 
   if (!row) {
-    throw new HttpError(404, "Plan not found.");
+    throw new HttpError(404, "Subscription plan not found.");
   }
 
   return row;
@@ -142,14 +88,14 @@ async function findRow(id) {
 
 async function checkDuplicates(data, currentId = 0) {
   const existing = await model.findByPlanCode(
-    data.planCode,
+    data.name,
     currentId
   );
 
   if (existing) {
     throw new HttpError(
       409,
-      "This plan code already exists."
+      "A subscription plan with this name already exists."
     );
   }
 }
@@ -180,13 +126,13 @@ const create = asyncHandler(async (req, res) => {
 
   await checkDuplicates(data);
 
-  const row = await model.create(data, now());
+  const row = await model.create(data);
 
   await logActivity(
     req,
     "Create",
     "Plans & Pricing",
-    `Created plan ${data.name}`
+    `Created subscription plan ${data.name}`
   );
 
   res.status(201).json({
@@ -202,16 +148,13 @@ const update = asyncHandler(async (req, res) => {
 
   await checkDuplicates(data, existing.id);
 
-  const updatedRow = await model.update(
-    existing.id,
-    data
-  );
+  const updatedRow = await model.update(existing.id, data);
 
   await logActivity(
     req,
     "Update",
     "Plans & Pricing",
-    `Updated plan ${data.name}`
+    `Updated subscription plan ${data.name}`
   );
 
   res.json({
@@ -249,27 +192,16 @@ const updateStatus = asyncHandler(async (req, res) => {
   });
 });
 
-// PATCH /api/plans/:id/popular
+// Legacy route retained for compatibility.
+// The database has no "popular" column, so this does not
+// persist a popular flag.
 const updatePopular = asyncHandler(async (req, res) => {
-  const existing = await findRow(req.params.id);
-  const popular = v.bool(req.body, "popular");
+  await findRow(req.params.id);
 
-  const updatedRow = await model.updatePopular(
-    existing.id,
-    popular
+  throw new HttpError(
+    501,
+    "Popular-plan settings are not supported by the current subscription_plans schema."
   );
-
-  await logActivity(
-    req,
-    "Update",
-    "Plans & Pricing",
-    `Changed popular flag of plan ${existing.name}`
-  );
-
-  res.json({
-    success: true,
-    data: toJson(updatedRow),
-  });
 });
 
 // DELETE /api/plans/:id
@@ -282,7 +214,7 @@ const remove = asyncHandler(async (req, res) => {
     req,
     "Delete",
     "Plans & Pricing",
-    `Deleted plan ${existing.name}`
+    `Deleted subscription plan ${existing.name}`
   );
 
   res.json({ success: true });

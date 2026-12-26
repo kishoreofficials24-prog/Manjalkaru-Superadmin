@@ -1,25 +1,32 @@
 
+// server/modules/generalSettings/generalSettingsController.js
+
 const generalSettingsModel = require("./generalSettingsModel");
 const v = require("../../lib/validate");
 const { logActivity } = require("../../lib/activity");
 const { HttpError } = require("../../lib/utils");
 
-// Allowed image signatures.
-// SVG is intentionally excluded because it can contain scripts.
+// SVG is excluded to avoid active content in uploaded logos.
 const IMAGE_TYPES = [
   {
+    mime: "image/png",
     ext: "png",
     test: (buffer) =>
-      buffer.subarray(0, 4).toString("hex") === "89504e47",
+      buffer.length >= 8 &&
+      buffer.subarray(0, 8).toString("hex") === "89504e470d0a1a0a",
   },
   {
+    mime: "image/jpeg",
     ext: "jpg",
     test: (buffer) =>
+      buffer.length >= 3 &&
       buffer.subarray(0, 3).toString("hex") === "ffd8ff",
   },
   {
+    mime: "image/webp",
     ext: "webp",
     test: (buffer) =>
+      buffer.length >= 12 &&
       buffer.subarray(0, 4).toString() === "RIFF" &&
       buffer.subarray(8, 12).toString() === "WEBP",
   },
@@ -32,9 +39,10 @@ function asyncHandler(handler) {
 }
 
 async function respond(res) {
-  const file = await generalSettingsModel.readLogo();
-  const settings =
-    await generalSettingsModel.getGeneralSettings();
+  const [file, settings] = await Promise.all([
+    generalSettingsModel.readLogo(),
+    generalSettingsModel.getGeneralSettings(),
+  ]);
 
   res.json({
     success: true,
@@ -52,12 +60,15 @@ async function getGeneral(req, res) {
 
 // PUT /api/settings/general
 async function updateGeneral(req, res) {
-  const settings = await generalSettingsModel
-    .getGeneralSettings()
-    .then(() => {
-      const { cleanSettings } = require("../../lib/settings");
-      return cleanSettings("general", req.body);
-    });
+  const body = req.body;
+
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    throw new HttpError(400, "Settings body must be an object.");
+  }
+
+  const settings = generalSettingsModel
+    ? require("../../lib/settings").cleanSettings("general", body)
+    : {};
 
   if (!settings.companyName) {
     throw new HttpError(400, "Company name is required.");
@@ -84,35 +95,54 @@ async function updateGeneral(req, res) {
 
 // POST /api/settings/general/logo
 async function uploadLogo(req, res) {
+  const image = req.body?.image;
+
+  if (typeof image !== "string") {
+    throw new HttpError(400, "Please select a valid image file.");
+  }
+
   const match =
-    /^data:image\/[a-z.+-]+;base64,([A-Za-z0-9+/=]+)$/.exec(
-      req.body?.image || ""
+    /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/]+={0,2})$/.exec(
+      image
     );
 
-  const buffer = match ? Buffer.from(match[1], "base64") : null;
-
-  if (!buffer || buffer.length === 0) {
+  if (!match) {
     throw new HttpError(
       400,
-      "Please select a valid image file."
+      "Please provide a valid PNG, JPG or WEBP image."
     );
+  }
+
+  const mime = match[1];
+  const base64 = match[2];
+
+  if (
+    base64.length % 4 !== 0 ||
+    !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(
+      base64
+    )
+  ) {
+    throw new HttpError(400, "Invalid image encoding.");
+  }
+
+  const buffer = Buffer.from(base64, "base64");
+
+  if (!buffer.length) {
+    throw new HttpError(400, "Please select a valid image file.");
   }
 
   if (buffer.length > 5 * 1024 * 1024) {
-    throw new HttpError(
-      400,
-      "Logo image must be smaller than 5 MB."
-    );
+    throw new HttpError(400, "Logo image must be smaller than 5 MB.");
   }
 
-  const type = IMAGE_TYPES.find((item) =>
-    item.test(buffer)
+  const type = IMAGE_TYPES.find(
+    (item) => item.mime === mime && item.test(buffer)
   );
 
   if (!type) {
     throw new HttpError(
       400,
-      "Logo must be a PNG, JPG or WEBP image."
+      "Image content does not match a supported PNG, JPG or WEBP format."
     );
   }
 

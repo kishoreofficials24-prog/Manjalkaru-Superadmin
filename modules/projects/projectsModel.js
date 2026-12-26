@@ -2,50 +2,64 @@
 const db = require("../../lib/db");
 const { parseId } = require("../../lib/utils");
 
+function normalizeProject(row) {
+  if (!row) return null;
+
+  return {
+    id: row.id,
+    name: row.name,
+    code: row.code,
+    description: row.description || "",
+    status: row.status || "Active",
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+  };
+}
+
 async function findById(id) {
-  const [row] = await db.query(
-    "SELECT * FROM projects WHERE id = ?",
+  const rows = await db.query(
+    `SELECT id, name, code, description, status, created_at, updated_at
+     FROM sa_projects
+     WHERE id = ?
+     LIMIT 1`,
     [parseId(id)]
   );
 
-  return row || null;
+  return normalizeProject(rows[0] || null);
 }
 
 async function getAll() {
-  return db.query(
-    "SELECT * FROM projects ORDER BY id DESC"
-  );
-}
-
-async function findByProjectId(projectId, currentId = 0) {
-  const [row] = await db.query(
-    "SELECT id FROM projects WHERE project_id = ? AND id <> ?",
-    [projectId, currentId]
+  const rows = await db.query(
+    `SELECT id, name, code, description, status, created_at, updated_at
+     FROM sa_projects
+     ORDER BY id DESC`
   );
 
-  return row || null;
+  return rows.map(normalizeProject);
 }
 
-async function create(data, createdAt) {
+async function findByProjectId(projectCode, currentId = 0) {
+  const rows = await db.query(
+    `SELECT id
+     FROM sa_projects
+     WHERE LOWER(code) = LOWER(?)
+       AND id <> ?
+     LIMIT 1`,
+    [projectCode, parseId(currentId)]
+  );
+
+  return rows[0] || null;
+}
+
+async function create(data) {
   const result = await db.query(
-    `INSERT INTO projects (
-      name, project_id, category, organization, manager,
-      start_date, due_date, status, progress, technologies,
-      description, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO sa_projects (name, code, description, status)
+     VALUES (?, ?, ?, ?)`,
     [
       data.name,
       data.projectId,
-      data.category,
-      data.organization,
-      data.manager,
-      data.startDate || null,
-      data.dueDate || null,
+      data.description || null,
       data.status,
-      data.progress,
-      data.technologies,
-      data.description,
-      createdAt,
     ]
   );
 
@@ -56,23 +70,14 @@ async function update(id, data) {
   const projectId = parseId(id);
 
   await db.query(
-    `UPDATE projects SET
-      name = ?, project_id = ?, category = ?, organization = ?,
-      manager = ?, start_date = ?, due_date = ?, status = ?,
-      progress = ?, technologies = ?, description = ?
-    WHERE id = ?`,
+    `UPDATE sa_projects
+     SET name = ?, code = ?, description = ?, status = ?
+     WHERE id = ?`,
     [
       data.name,
       data.projectId,
-      data.category,
-      data.organization,
-      data.manager,
-      data.startDate || null,
-      data.dueDate || null,
+      data.description || null,
       data.status,
-      data.progress,
-      data.technologies,
-      data.description,
       projectId,
     ]
   );
@@ -82,7 +87,7 @@ async function update(id, data) {
 
 async function remove(id) {
   return db.query(
-    "DELETE FROM projects WHERE id = ?",
+    "DELETE FROM sa_projects WHERE id = ?",
     [parseId(id)]
   );
 }

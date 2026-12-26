@@ -9,12 +9,18 @@ async function checkIp(req, security) {
   if (!security.restrictByIP) return;
 
   const rows = await db.query(
-    "SELECT id FROM allowed_ips WHERE address = ? AND status = 'Active'",
+    `SELECT id
+     FROM allowed_ips
+     WHERE address = ?
+       AND status = 'Active'`,
     [clientIp(req)]
   );
 
   if (!rows.length) {
-    throw new HttpError(403, "Access from this IP address is not allowed.");
+    throw new HttpError(
+      403,
+      "Access from this IP address is not allowed."
+    );
   }
 }
 
@@ -32,49 +38,50 @@ async function requireLogin(req, res, next) {
 
     const [user] = await db.query(
       `SELECT
-          users.id,
-          users.username,
-          users.full_name AS name,
-          users.role,
-          users.status
-       FROM superadmin_sessions
-       JOIN users ON users.id = superadmin_sessions.user_id
-       WHERE superadmin_sessions.token_hash = ?
-       AND superadmin_sessions.expires_at > ?`,
+         users.id,
+         users.tenant_id,
+         users.username,
+         users.full_name AS name,
+         users.role,
+         users.status
+       FROM sessions
+       JOIN users ON users.id = sessions.user_id
+       WHERE sessions.token_hash = ?
+         AND sessions.expires_at > ?
+         AND users.status = 'active'
+       LIMIT 1`,
       [tokenHash, Date.now()]
     );
 
-    if (!user || user.status !== "active") {
+    if (!user) {
       throw new HttpError(
         401,
-        "Your session has expired. Please sign in again."
+        "Your session has expired or your account is inactive. Please sign in again."
       );
     }
 
-    if (user.role !== "super_admin") {
-      throw new HttpError(403, "Super Admin access only.");
-    }
-
     const security = await getSettings("security");
+
     await checkIp(req, security);
 
     await db.query(
-      `UPDATE superadmin_sessions
-       SET expires_at = ?
-       WHERE token_hash = ?`,
+      "UPDATE sessions SET expires_at = ? WHERE token_hash = ?",
       [
         Date.now() + Number(security.sessionTimeout) * 60000,
-        tokenHash
+        tokenHash,
       ]
     );
 
     req.user = user;
     req.tokenHash = tokenHash;
 
-    next();
+    return next();
   } catch (error) {
-    next(error);
+    return next(error);
   }
 }
 
-module.exports = { requireLogin, checkIp };
+module.exports = {
+  requireLogin,
+  checkIp,
+};

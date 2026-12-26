@@ -1,28 +1,45 @@
 
 const db = require("../../lib/db");
-const { HttpError, parseId, formatId, formatDate, now } = require("../../lib/utils");
+const { HttpError, parseId } = require("../../lib/utils");
 
-function toJson(row) {
-  return {
-    id: formatId(row.id, "PRD"),
-    name: row.name,
-    code: row.code,
-    category: row.category,
-    version: row.version,
-    billingType: row.billing_type,
-    price: row.price,
-    status: row.status,
-    description: row.description || "",
-    features: row.features || "",
-    createdAt: formatDate(row.created_at),
-  };
+// Find one product using its database ID.
+async function findById(id) {
+  const productId =
+    typeof id === "number" ? id : parseId(id, "PRD");
+
+  const rows = await db.query(
+    "SELECT * FROM products WHERE id = ? LIMIT 1",
+    [productId]
+  );
+
+  return rows[0] || null;
 }
 
-async function findRow(id) {
-  const [row] = await db.query(
-    "SELECT * FROM products WHERE id = ?",
-    [parseId(id, "PRD")]
+// Find a product by code, excluding the current product during updates.
+async function findByCode(code, currentId = 0) {
+  const rows = await db.query(
+    `SELECT id
+     FROM products
+     WHERE code = ? AND id <> ?
+     LIMIT 1`,
+    [code, currentId]
   );
+
+  return rows[0] || null;
+}
+
+// Get all products as database rows.
+// The controller handles JSON formatting.
+async function getAll() {
+  return db.query(
+    "SELECT * FROM products ORDER BY id ASC"
+  );
+}
+
+// Get one product by its public ID.
+async function getById(id) {
+  const productId = parseId(id, "PRD");
+  const row = await findById(productId);
 
   if (!row) {
     throw new HttpError(404, "Product not found.");
@@ -31,33 +48,29 @@ async function findRow(id) {
   return row;
 }
 
-async function checkDuplicates(data, currentId = 0) {
-  const [sameCode] = await db.query(
-    "SELECT id FROM products WHERE code = ? AND id <> ?",
-    [data.code, currentId]
-  );
+// Create a product.
+async function create(data, createdAt) {
+  const duplicate = await findByCode(data.code);
 
-  if (sameCode) {
-    throw new HttpError(409, "This product code already exists.");
+  if (duplicate) {
+    throw new HttpError(
+      409,
+      "This product code already exists."
+    );
   }
-}
-
-async function getAll() {
-  const rows = await db.query("SELECT * FROM products ORDER BY id ASC");
-  return rows.map(toJson);
-}
-
-async function getById(id) {
-  return toJson(await findRow(id));
-}
-
-async function create(data) {
-  await checkDuplicates(data);
 
   const result = await db.query(
     `INSERT INTO products (
-      name, code, category, version, billing_type, price, status,
-      description, features, created_at
+      name,
+      code,
+      category,
+      version,
+      billing_type,
+      price,
+      status,
+      description,
+      features,
+      created_at
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       data.name,
@@ -67,24 +80,59 @@ async function create(data) {
       data.billingType,
       data.price,
       data.status,
-      data.description,
-      data.features,
-      now(),
+      data.description || null,
+      data.features || null,
+      createdAt,
     ]
   );
 
-  return toJson(await findRow(formatId(result.insertId, "PRD")));
+  const row = await findById(result.insertId);
+
+  if (!row) {
+    throw new HttpError(
+      500,
+      "Product was created but could not be retrieved."
+    );
+  }
+
+  return row;
 }
 
+// Update an existing product.
 async function update(id, data) {
-  const row = await findRow(id);
-  await checkDuplicates(data, row.id);
+  const productId =
+    typeof id === "number" ? id : parseId(id, "PRD");
+
+  const existing = await findById(productId);
+
+  if (!existing) {
+    throw new HttpError(404, "Product not found.");
+  }
+
+  const duplicate = await findByCode(
+    data.code,
+    productId
+  );
+
+  if (duplicate) {
+    throw new HttpError(
+      409,
+      "This product code already exists."
+    );
+  }
 
   await db.query(
     `UPDATE products SET
-      name = ?, code = ?, category = ?, version = ?, billing_type = ?,
-      price = ?, status = ?, description = ?, features = ?
-    WHERE id = ?`,
+      name = ?,
+      code = ?,
+      category = ?,
+      version = ?,
+      billing_type = ?,
+      price = ?,
+      status = ?,
+      description = ?,
+      features = ?
+     WHERE id = ?`,
     [
       data.name,
       data.code,
@@ -93,35 +141,56 @@ async function update(id, data) {
       data.billingType,
       data.price,
       data.status,
-      data.description,
-      data.features,
-      row.id,
+      data.description || null,
+      data.features || null,
+      productId,
     ]
   );
 
-  return toJson(await findRow(id));
+  return getById(`PRD-${String(productId).padStart(4, "0")}`);
 }
 
+// Update product status.
 async function updateStatus(id, status) {
-  const row = await findRow(id);
+  const productId =
+    typeof id === "number" ? id : parseId(id, "PRD");
+
+  const existing = await findById(productId);
+
+  if (!existing) {
+    throw new HttpError(404, "Product not found.");
+  }
 
   await db.query(
     "UPDATE products SET status = ? WHERE id = ?",
-    [status, row.id]
+    [status, productId]
   );
 
-  return toJson(await findRow(id));
+  return getById(`PRD-${String(productId).padStart(4, "0")}`);
 }
 
+// Delete a product.
 async function remove(id) {
-  const row = await findRow(id);
+  const productId =
+    typeof id === "number" ? id : parseId(id, "PRD");
 
-  await db.query("DELETE FROM products WHERE id = ?", [row.id]);
+  const existing = await findById(productId);
 
-  return row;
+  if (!existing) {
+    throw new HttpError(404, "Product not found.");
+  }
+
+  await db.query(
+    "DELETE FROM products WHERE id = ?",
+    [productId]
+  );
+
+  return existing;
 }
 
 module.exports = {
+  findById,
+  findByCode,
   getAll,
   getById,
   create,

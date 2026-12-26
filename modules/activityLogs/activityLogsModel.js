@@ -1,21 +1,30 @@
 const db = require("../../lib/db");
 
-// Build filters for activity log queries
 function buildWhereClause(filters = {}) {
   const conditions = [];
   const params = [];
 
   if (filters.search) {
-    conditions.push(`
-      (
-        CAST(id AS CHAR) LIKE ?
-        OR action LIKE ?
-        OR details LIKE ?
-      )
-    `);
+    conditions.push(`(
+      CAST(id AS CHAR) LIKE ?
+      OR user_name LIKE ?
+      OR role LIKE ?
+      OR action LIKE ?
+      OR module LIKE ?
+      OR description LIKE ?
+      OR ip_address LIKE ?
+    )`);
 
     const search = `%${filters.search}%`;
-    params.push(search, search, search);
+    params.push(
+      search,
+      search,
+      search,
+      search,
+      search,
+      search,
+      search
+    );
   }
 
   if (filters.action) {
@@ -23,19 +32,19 @@ function buildWhereClause(filters = {}) {
     params.push(filters.action);
   }
 
-  if (
-    filters.userId !== undefined &&
-    filters.userId !== null &&
-    filters.userId !== ""
-  ) {
-    const userId = Number(filters.userId);
+  if (filters.module) {
+    conditions.push("module = ?");
+    params.push(filters.module);
+  }
 
-    if (!Number.isInteger(userId) || userId <= 0) {
-      throw new Error("Invalid user ID filter");
-    }
+  if (filters.role) {
+    conditions.push("role = ?");
+    params.push(filters.role);
+  }
 
-    conditions.push("user_id = ?");
-    params.push(userId);
+  if (filters.status) {
+    conditions.push("status = ?");
+    params.push(filters.status);
   }
 
   if (filters.startDate) {
@@ -58,83 +67,85 @@ function buildWhereClause(filters = {}) {
   };
 }
 
-// Get activity logs with search, filters and pagination
 async function getActivityLogs(filters = {}) {
   const { whereClause, params } = buildWhereClause(filters);
 
   const limit = Math.min(
     100,
-    Math.max(1, Number.parseInt(filters.limit, 10) || 20)
+    Math.max(1, parseInt(filters.limit, 10) || 20)
   );
 
   const offset = Math.max(
     0,
-    Number.parseInt(filters.offset, 10) || 0
+    parseInt(filters.offset, 10) || 0
   );
 
-  const sql = `
-    SELECT *
-    FROM activity_logs
-    ${whereClause}
-    ORDER BY created_at DESC, id DESC
-    LIMIT ? OFFSET ?
-  `;
-
-  const [rows] = await db.query(sql, [
-    ...params,
-    limit,
-    offset,
-  ]);
-
-  return rows;
+  return db.query(
+    `SELECT
+       id,
+       id AS activityId,
+       user_name AS user,
+       role,
+       action,
+       module,
+       description,
+       ip_address AS ipAddress,
+       status,
+       created_at AS createdAt,
+       DATE_FORMAT(created_at, '%Y-%m-%d') AS date,
+       DATE_FORMAT(created_at, '%H:%i:%s') AS time
+     FROM activity_logs
+     ${whereClause}
+     ORDER BY created_at DESC, id DESC
+     LIMIT ? OFFSET ?`,
+    [...params, limit, offset]
+  );
 }
 
-// Count logs matching the same filters
 async function countActivityLogs(filters = {}) {
   const { whereClause, params } = buildWhereClause(filters);
 
-  const sql = `
-    SELECT COUNT(*) AS total
-    FROM activity_logs
-    ${whereClause}
-  `;
-
-  const [rows] = await db.query(sql, params);
+  const rows = await db.query(
+    `SELECT COUNT(*) AS total
+     FROM activity_logs
+     ${whereClause}`,
+    params
+  );
 
   return Number(rows[0]?.total || 0);
 }
 
-// Get a single activity log
 async function getActivityLogById(id) {
   const logId = Number(id);
 
-  if (!Number.isInteger(logId) || logId <= 0) {
+  if (!Number.isSafeInteger(logId) || logId <= 0) {
     return null;
   }
 
-  const sql = `
-    SELECT *
-    FROM activity_logs
-    WHERE id = ?
-    LIMIT 1
-  `;
-
-  const [rows] = await db.query(sql, [logId]);
+  const rows = await db.query(
+    `SELECT
+       id,
+       id AS activityId,
+       user_name AS user,
+       role,
+       action,
+       module,
+       description,
+       ip_address AS ipAddress,
+       status,
+       created_at AS createdAt,
+       DATE_FORMAT(created_at, '%Y-%m-%d') AS date,
+       DATE_FORMAT(created_at, '%H:%i:%s') AS time
+     FROM activity_logs
+     WHERE id = ?
+     LIMIT 1`,
+    [logId]
+  );
 
   return rows[0] || null;
 }
 
 module.exports = {
-  // Shared database helpers
-  query(sql, params = []) {
-    return db.query(sql, params);
-  },
-
-  transaction(work) {
-    return db.transaction(work);
-  },
-
-  // Activity logs methods
   getActivityLogs,
   countActivityLogs,
   getActivityLogById,

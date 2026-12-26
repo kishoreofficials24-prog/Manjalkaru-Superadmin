@@ -1,25 +1,10 @@
-
 const express = require("express");
+const controller = require("./activityLogsController");
+const { asyncHandler } = require("./activityLogsUtils");
+
 const router = express.Router();
 
-const activityLogsController = require("./activityLogsController");
-
-function asyncHandler(handler) {
-  return function wrappedHandler(req, res, next) {
-    Promise.resolve(handler(req, res, next)).catch(next);
-  };
-}
-
-// GET /api/activity-logs
-router.get(
-  "/",
-  asyncHandler(activityLogsController.getActivityLogs)
-);
-
-// GET /api/activity-logs/:id
-router.get(
-  "/:id",
-  asyncHandler(activityLogsController.getActivityLogById)
-);
+router.get("/", asyncHandler(controller.getActivityLogs));
+router.get("/:id", asyncHandler(controller.getActivityLogById));
 
 module.exports = router;

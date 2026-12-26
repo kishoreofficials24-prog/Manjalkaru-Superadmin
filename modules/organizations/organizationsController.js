@@ -1,197 +1,141 @@
 
-const v = require("../../lib/validate");
-const { logActivity } = require("../../lib/activity");
-const {
-  HttpError,
-  parseId,
-  formatDate,
-  now,
-} = require("../../lib/utils");
-
 const model = require("./organizationsModel");
 
-const STATUS_OPTIONS = ["Active", "Inactive"];
-
-function asyncHandler(handler) {
-  return function wrappedHandler(req, res, next) {
-    Promise.resolve(handler(req, res, next)).catch(next);
-  };
+function asyncHandler(fn) {
+  return (req, res, next) =>
+    Promise.resolve(fn(req, res, next)).catch(next);
 }
 
-// Database row -> JSON response
-function toJson(row) {
-  return {
-    id: row.id,
-    name: row.name,
-    contactPerson: row.contact_person,
-    email: row.email,
-    phone: row.phone,
-    website: row.website,
-    address: row.address || "",
-    status: row.status,
-    createdAt: formatDate(row.created_at),
-  };
-}
+function parseId(value) {
+  const id = Number(value);
 
-// Validate organization request body
-function readBody(body = {}) {
-  return {
-    name: v.text(body, "name", "Organization name", {
-      required: true,
-      max: 150,
-    }),
-
-    contactPerson: v.text(
-      body,
-      "contactPerson",
-      "Contact person",
-      {
-        required: true,
-        max: 150,
-      }
-    ),
-
-    email: v.email(body, "email", "Email address", {
-      required: true,
-    }),
-
-    phone: v.text(body, "phone", "Phone number", {
-      required: true,
-      max: 30,
-    }),
-
-    website: v.text(body, "website", "Website", {
-      max: 255,
-    }),
-
-    address: v.text(body, "address", "Address", {
-      max: 5000,
-    }),
-
-    status: v.oneOf(
-      body,
-      "status",
-      "Status",
-      STATUS_OPTIONS,
-      "Active"
-    ),
-  };
-}
-
-async function findRow(id) {
-  const organizationId = parseId(id);
-  const row = await model.findById(organizationId);
-
-  if (!row) {
-    throw new HttpError(404, "Organization not found.");
+  if (!Number.isSafeInteger(id) || id <= 0) {
+    const error = new Error("Invalid organization ID");
+    error.status = 400;
+    throw error;
   }
 
-  return row;
+  return id;
 }
 
-// GET /api/organizations
-const getAll = asyncHandler(async (req, res) => {
-  const rows = await model.getAll();
+function validateBody(req) {
+  if (
+    !req.body ||
+    typeof req.body !== "object" ||
+    Array.isArray(req.body)
+  ) {
+    const error = new Error("Request body must be a valid JSON object");
+    error.status = 400;
+    throw error;
+  }
+}
+
+const getAll = async (req, res) => {
+  const organizations = await model.getAll();
 
   res.json({
     success: true,
-    data: rows.map(toJson),
+    data: organizations,
   });
-});
+};
 
-// GET /api/organizations/:id
-const getById = asyncHandler(async (req, res) => {
-  const row = await findRow(req.params.id);
+const getById = async (req, res) => {
+  const id = parseId(req.params.id);
+  const organization = await model.getById(id);
+
+  if (!organization) {
+    return res.status(404).json({
+      success: false,
+      message: "Organization not found",
+    });
+  }
 
   res.json({
     success: true,
-    data: toJson(row),
+    data: organization,
   });
-});
+};
 
-// POST /api/organizations
-const create = asyncHandler(async (req, res) => {
-  const data = readBody(req.body);
+const create = async (req, res) => {
+  validateBody(req);
 
-  const row = await model.create(data, now());
-
-  await logActivity(
-    req,
-    "Create",
-    "Organizations",
-    `Created organization ${data.name}`
-  );
+  const organization = await model.create(req.body);
 
   res.status(201).json({
     success: true,
-    data: toJson(row),
+    message: "Organization created successfully",
+    data: organization,
   });
-});
+};
 
-// PUT /api/organizations/:id
-const update = asyncHandler(async (req, res) => {
-  const existing = await findRow(req.params.id);
-  const data = readBody(req.body);
+const update = async (req, res) => {
+  validateBody(req);
 
-  const updatedRow = await model.update(existing.id, data);
+  const id = parseId(req.params.id);
+  const organization = await model.update(id, req.body);
 
-  await logActivity(
-    req,
-    "Update",
-    "Organizations",
-    `Updated organization ${data.name}`
-  );
+  if (!organization) {
+    return res.status(404).json({
+      success: false,
+      message: "Organization not found",
+    });
+  }
 
   res.json({
     success: true,
-    data: toJson(updatedRow),
+    message: "Organization updated successfully",
+    data: organization,
   });
-});
+};
 
-// PATCH /api/organizations/:id/status
-const updateStatus = asyncHandler(async (req, res) => {
-  const existing = await findRow(req.params.id);
+const updateStatus = async (req, res) => {
+  validateBody(req);
 
-  const status = v.oneOf(
-    req.body,
-    "status",
-    "Status",
-    STATUS_OPTIONS
-  );
+  const id = parseId(req.params.id);
+  const status = req.body.status;
 
-  const updatedRow = await model.updateStatus(
-    existing.id,
-    status
-  );
+  if (
+    typeof status !== "string" ||
+    !["active", "inactive"].includes(status.toLowerCase())
+  ) {
+    return res.status(400).json({
+      success: false,
+      message: "Status must be active or inactive",
+    });
+  }
 
-  await logActivity(
-    req,
-    "Update",
-    "Organizations",
-    `Changed organization ${existing.name} status to ${status}`
-  );
+  const organization = await model.updateStatus(id, status);
+
+  if (!organization) {
+    return res.status(404).json({
+      success: false,
+      message: "Organization not found",
+    });
+  }
 
   res.json({
     success: true,
-    data: toJson(updatedRow),
+    message: "Organization status updated successfully",
+    data: organization,
   });
-});
+};
 
-// DELETE /api/organizations/:id
-const remove = asyncHandler(async (req, res) => {
-  const existing = await findRow(req.params.id);
+const remove = async (req, res) => {
+  const id = parseId(req.params.id);
+  const removed = await model.remove(id);
 
-  await model.remove(existing.id);
+  if (!removed) {
+    return res.status(404).json({
+      success: false,
+      message: "Organization not found",
+    });
+  }
 
-  await logActivity(
-    req,
-    "Delete",
-    "Organizations",
-    `Deleted organization ${existing.name}`
-  );
-
-  res.json({ success: true });
-});
+  res.json({
+    success: true,
+    message: "Organization deactivated successfully",
+  });
+};
 
 module.exports = {
   asyncHandler,

@@ -5,19 +5,9 @@ const {
   HttpError,
   parseId,
   formatDate,
-  now,
 } = require("../../lib/utils");
 
 const model = require("./projectsModel");
-
-const CATEGORY_OPTIONS = [
-  "Web Application",
-  "Mobile Application",
-  "Website",
-  "Desktop Application",
-  "AI Solution",
-  "Other",
-];
 
 const STATUS_OPTIONS = [
   "Planning",
@@ -26,6 +16,8 @@ const STATUS_OPTIONS = [
   "Live",
   "On Hold",
   "Completed",
+  "Active",
+  "Inactive",
 ];
 
 function asyncHandler(handler) {
@@ -34,104 +26,63 @@ function asyncHandler(handler) {
   };
 }
 
-// Database row -> JSON used by the Projects page
+// Map the database status to the legacy API response.
 function toJson(row) {
+  const isActive = row.status === "Active";
+
   return {
     id: row.id,
     name: row.name,
-    projectId: row.project_id,
-    category: row.category,
-    organization: row.organization,
-    manager: row.manager,
-    startDate: row.start_date || "",
-    dueDate: row.due_date || "",
-    status: row.status,
-    progress: row.progress,
-    technologies: row.technologies,
+    projectId: row.code,
+    category: "",
+    organization: "",
+    manager: "",
+    startDate: "",
+    dueDate: "",
+    status: isActive ? "Live" : "On Hold",
+    progress: 0,
+    technologies: "",
     description: row.description || "",
     createdAt: formatDate(row.created_at),
   };
 }
 
-// Request body -> validated data
 function readBody(body = {}) {
-  const data = {
-    name: v.text(body, "name", "Project name", {
-      required: true,
-      max: 150,
-    }),
+  const name = v.text(body, "name", "Project name", {
+    required: true,
+    max: 150,
+  });
 
-    projectId: v.text(body, "projectId", "Project ID", {
-      required: true,
-      max: 60,
-    }),
+  const projectId = v.text(body, "projectId", "Project ID", {
+    required: true,
+    max: 50,
+  });
 
-    category: v.oneOf(
-      body,
-      "category",
-      "Category",
-      CATEGORY_OPTIONS,
-      "Web Application"
-    ),
+  const description = v.text(body, "description", "Description", {
+    max: 5000,
+  });
 
-    organization: v.text(
-      body,
-      "organization",
-      "Organization / Client name",
-      { required: true, max: 150 }
-    ),
+  const requestedStatus = v.oneOf(
+    body,
+    "status",
+    "Status",
+    STATUS_OPTIONS,
+    "Active"
+  );
 
-    manager: v.text(
-      body,
-      "manager",
-      "Project manager",
-      { required: true, max: 150 }
-    ),
+  // sa_projects supports only Active and Inactive.
+  const status =
+    requestedStatus === "On Hold" ||
+    requestedStatus === "Inactive"
+      ? "Inactive"
+      : "Active";
 
-    startDate: v.date(body, "startDate", "Start date"),
-
-    dueDate: v.date(body, "dueDate", "Due date"),
-
-    status: v.oneOf(
-      body,
-      "status",
-      "Status",
-      STATUS_OPTIONS,
-      "Planning"
-    ),
-
-    progress: v.int(body, "progress", "Progress", {
-      min: 0,
-      max: 100,
-    }),
-
-    technologies: v.text(
-      body,
-      "technologies",
-      "Technologies",
-      { max: 500 }
-    ),
-
-    description: v.text(
-      body,
-      "description",
-      "Description",
-      { max: 5000 }
-    ),
+  return {
+    name,
+    projectId,
+    description,
+    status,
   };
-
-  if (
-    data.startDate &&
-    data.dueDate &&
-    data.dueDate < data.startDate
-  ) {
-    throw new HttpError(
-      400,
-      "Due date cannot be earlier than the start date."
-    );
-  }
-
-  return data;
 }
 
 async function findRow(id) {
@@ -185,7 +136,7 @@ const create = asyncHandler(async (req, res) => {
 
   await checkDuplicates(data);
 
-  const row = await model.create(data, now());
+  const row = await model.create(data);
 
   await logActivity(
     req,
@@ -207,10 +158,7 @@ const update = asyncHandler(async (req, res) => {
 
   await checkDuplicates(data, existing.id);
 
-  const updatedRow = await model.update(
-    existing.id,
-    data
-  );
+  const updatedRow = await model.update(existing.id, data);
 
   await logActivity(
     req,

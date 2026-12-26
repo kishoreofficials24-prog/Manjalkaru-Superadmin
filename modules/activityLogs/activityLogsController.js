@@ -1,24 +1,27 @@
 const activityLogsModel = require("./activityLogsModel");
 
-// GET /api/activity-logs
 async function getActivityLogs(req, res, next) {
   try {
-    const page = Math.max(1, Number.parseInt(req.query.page, 10) || 1);
-    const limit = Math.min(
-      100,
-      Math.max(1, Number.parseInt(req.query.limit, 10) || 20)
+    const page = Math.max(
+      1,
+      parseInt(req.query.page, 10) || 1
     );
 
-    const offset = (page - 1) * limit;
+    const limit = Math.min(
+      100,
+      Math.max(1, parseInt(req.query.limit, 10) || 20)
+    );
 
     const filters = {
       search: String(req.query.search || "").trim(),
       action: String(req.query.action || "").trim(),
-      userId: req.query.userId || null,
+      module: String(req.query.module || "").trim(),
+      role: String(req.query.role || "").trim(),
+      status: String(req.query.status || "").trim(),
       startDate: req.query.startDate || null,
       endDate: req.query.endDate || null,
       limit,
-      offset,
+      offset: (page - 1) * limit,
     };
 
     const [logs, total] = await Promise.all([
@@ -43,12 +46,11 @@ async function getActivityLogs(req, res, next) {
   }
 }
 
-// GET /api/activity-logs/:id
 async function getActivityLogById(req, res, next) {
   try {
-    const id = Number.parseInt(req.params.id, 10);
+    const id = Number(req.params.id);
 
-    if (!Number.isInteger(id) || id <= 0) {
+    if (!Number.isSafeInteger(id) || id <= 0) {
       return res.status(400).json({
         success: false,
         message: "Invalid activity log ID",

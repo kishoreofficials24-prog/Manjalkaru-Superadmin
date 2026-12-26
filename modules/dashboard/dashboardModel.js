@@ -11,9 +11,9 @@ async function getDashboardCounts() {
       (SELECT COUNT(*) FROM subscriptions
         WHERE status = 'Active') AS active_subscriptions,
       (SELECT COUNT(*) FROM tickets
-        WHERE status NOT IN ('Resolved', 'Closed')) AS open_tickets,
+        WHERE status NOT IN ('solved', 'closed')) AS open_tickets,
       (SELECT COUNT(*) FROM employees
-        WHERE status = 'Active') AS active_employees,
+        WHERE status = 'active') AS active_employees,
       (SELECT COUNT(*) FROM leads
         WHERE status NOT IN ('Won', 'Lost')) AS active_leads`
   );

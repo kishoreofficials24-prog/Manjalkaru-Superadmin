@@ -1,66 +1,44 @@
 
 const db = require("../../lib/db");
-const { HttpError, parseId, formatId, formatDate, now } = require("../../lib/utils");
+const { parseId } = require("../../lib/utils");
 
-function toJson(row) {
-  return {
-    id: formatId(row.id, "CL"),
-    companyName: row.company_name,
-    organization: row.organization,
-    contactPerson: row.contact_person,
-    email: row.email,
-    phone: row.phone,
-    website: row.website,
-    product: row.product,
-    address: row.address || "",
-    status: row.status,
-    createdAt: formatDate(row.created_at),
-  };
-}
-
-async function findRow(id) {
+async function findById(id) {
   const [row] = await db.query(
     "SELECT * FROM clients WHERE id = ?",
     [parseId(id, "CL")]
   );
 
-  if (!row) {
-    throw new HttpError(404, "Client not found.");
-  }
-
-  return row;
+  return row || null;
 }
 
-async function checkDuplicates(data, currentId = 0) {
-  const [sameEmail] = await db.query(
+async function findByEmail(email, currentId = 0) {
+  const [row] = await db.query(
     "SELECT id FROM clients WHERE email = ? AND id <> ?",
-    [data.email, currentId]
+    [email, currentId]
   );
 
-  if (sameEmail) {
-    throw new HttpError(409, "A client with this email already exists.");
-  }
+  return row || null;
 }
 
 async function getAll() {
-  const rows = await db.query(
+  return db.query(
     "SELECT * FROM clients ORDER BY id ASC"
   );
-
-  return rows.map(toJson);
-}
-
-async function getById(id) {
-  return toJson(await findRow(id));
 }
 
 async function create(data) {
-  await checkDuplicates(data);
-
   const result = await db.query(
     `INSERT INTO clients (
-      company_name, organization, contact_person, email, phone,
-      website, product, address, status, created_at
+      company_name,
+      organization,
+      contact_person,
+      email,
+      phone,
+      website,
+      product,
+      address,
+      status,
+      created_at
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       data.companyName,
@@ -72,21 +50,25 @@ async function create(data) {
       data.product,
       data.address,
       data.status,
-      now(),
+      data.createdAt,
     ]
   );
 
-  return toJson(await findRow(formatId(result.insertId, "CL")));
+  return result;
 }
 
 async function update(id, data) {
-  const row = await findRow(id);
-  await checkDuplicates(data, row.id);
-
-  await db.query(
+  return db.query(
     `UPDATE clients SET
-      company_name = ?, organization = ?, contact_person = ?, email = ?,
-      phone = ?, website = ?, product = ?, address = ?, status = ?
+      company_name = ?,
+      organization = ?,
+      contact_person = ?,
+      email = ?,
+      phone = ?,
+      website = ?,
+      product = ?,
+      address = ?,
+      status = ?
     WHERE id = ?`,
     [
       data.companyName,
@@ -98,38 +80,29 @@ async function update(id, data) {
       data.product,
       data.address,
       data.status,
-      row.id,
+      parseId(id, "CL"),
     ]
   );
-
-  return toJson(await findRow(id));
 }
 
 async function updateStatus(id, status) {
-  const row = await findRow(id);
-
-  await db.query(
+  return db.query(
     "UPDATE clients SET status = ? WHERE id = ?",
-    [status, row.id]
+    [status, parseId(id, "CL")]
   );
-
-  return toJson(await findRow(id));
 }
 
 async function remove(id) {
-  const row = await findRow(id);
-
-  await db.query(
+  return db.query(
     "DELETE FROM clients WHERE id = ?",
-    [row.id]
+    [parseId(id, "CL")]
   );
-
-  return row;
 }
 
 module.exports = {
+  findById,
+  findByEmail,
   getAll,
-  getById,
   create,
   update,
   updateStatus,

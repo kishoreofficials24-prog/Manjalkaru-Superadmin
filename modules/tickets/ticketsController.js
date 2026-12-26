@@ -2,7 +2,7 @@
 const model = require("./ticketsModel");
 const v = require("../../lib/validate");
 const { logActivity } = require("../../lib/activity");
-const { HttpError, formatDate } = require("../../lib/utils");
+const { HttpError, parseId } = require("../../lib/utils");
 
 const CATEGORY_OPTIONS = [
   "Technical Issue",
@@ -16,37 +16,38 @@ const CATEGORY_OPTIONS = [
 ];
 
 const PRIORITY_OPTIONS = ["Low", "Medium", "High", "Critical"];
+const STATUS_OPTIONS = ["Pending", "Solved"];
 
-const STATUS_OPTIONS = [
-  "Open",
-  "In Progress",
-  "Waiting",
-  "Resolved",
-  "Closed",
-];
+function toDateString(value) {
+  if (!value) return "";
+  if (value instanceof Date) return value.toISOString().slice(0, 10);
+  return String(value).slice(0, 10);
+}
 
 function toJson(row, comments = []) {
   return {
     id: row.id,
+    ticketNo: `MK-TKT-${String(row.id).padStart(3, "0")}`,
     subject: row.subject,
     client: row.client,
     product: row.product,
     category: row.category,
     priority: row.priority,
     status: row.status,
+    reportedBy: row.reported_by,
     assignedTo: row.assigned_to,
-    createdDate: row.created_date,
-    dueDate: row.due_date || "",
+    createdDate: toDateString(row.created_date),
+    dueDate: toDateString(row.due_date),
     description: row.description || "",
     resolution: row.resolution || "",
-    ticketNo: `MK-TKT-${String(row.id).padStart(3, "0")}`,
-    comments: comments.map((item) => ({
-      id: item.id,
-      author: item.author,
-      date: item.comment_date,
-      message: item.message,
+    comments: comments.map((comment) => ({
+      id: comment.id,
+      author: comment.author,
+      date: toDateString(comment.comment_date),
+      message: comment.message,
     })),
-    createdAt: formatDate(row.created_at),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
   };
 }
 
@@ -83,21 +84,24 @@ function readBody(body = {}) {
       "status",
       "Status",
       STATUS_OPTIONS,
-      "Open"
+      "Pending"
     ),
-    assignedTo: v.text(body, "assignedTo", "Assigned staff", {
-      max: 150,
-    }),
+    reportedBy:
+      v.text(body, "reportedBy", "Reported by", { max: 150 }) ||
+      "Mail Reviewer",
+    assignedTo:
+      v.text(body, "assignedTo", "Assigned to", { max: 150 }) ||
+      "Super Admin",
     createdDate: v.date(body, "createdDate", "Created date", {
       required: true,
     }),
     dueDate: v.date(body, "dueDate", "Due date"),
     description: v.text(body, "description", "Description", {
       required: true,
-      max: 5000,
+      max: 10000,
     }),
-    resolution: v.text(body, "resolution", "Resolution notes", {
-      max: 5000,
+    resolution: v.text(body, "resolution", "Resolution", {
+      max: 10000,
     }),
   };
 
@@ -108,13 +112,10 @@ function readBody(body = {}) {
     );
   }
 
-  if (
-    ["Resolved", "Closed"].includes(data.status) &&
-    !data.resolution
-  ) {
+  if (data.status === "Solved" && !data.resolution.trim()) {
     throw new HttpError(
       400,
-      "Add resolution notes before resolving or closing a ticket."
+      "Enter Super Admin resolution notes to mark as Solved."
     );
   }
 
@@ -124,7 +125,6 @@ function readBody(body = {}) {
 async function loadTicket(id) {
   const row = await model.getById(id);
   const comments = await model.getComments(row.id);
-
   return toJson(row, comments);
 }
 
@@ -137,7 +137,7 @@ async function getAll(req, res) {
       toJson(
         row,
         comments.filter(
-          (comment) => comment.ticket_id === row.id
+          (comment) => String(comment.ticket_id) === String(row.id)
         )
       )
     ),
@@ -187,7 +187,6 @@ async function update(req, res) {
 
 async function updateStatus(req, res) {
   const row = await model.findRow(req.params.id);
-
   const status = v.oneOf(
     req.body,
     "status",
@@ -195,19 +194,20 @@ async function updateStatus(req, res) {
     STATUS_OPTIONS
   );
 
-  const resolution =
-    v.text(req.body, "resolution", "Resolution notes", {
-      max: 5000,
-    }) || row.resolution;
+  let resolution =
+    v.text(req.body, "resolution", "Resolution", { max: 10000 }) ||
+    row.resolution ||
+    "";
 
-  if (
-    ["Resolved", "Closed"].includes(status) &&
-    !resolution
-  ) {
+  if (status === "Solved" && !resolution.trim()) {
     throw new HttpError(
       400,
-      "Add resolution notes before resolving or closing a ticket."
+      "Enter Super Admin resolution notes to mark as Solved."
     );
+  }
+
+  if (status === "Pending") {
+    resolution = resolution || "";
   }
 
   await model.updateStatus(row.id, status, resolution);
@@ -216,7 +216,7 @@ async function updateStatus(req, res) {
     req,
     "Update",
     "Support & Tickets",
-    `Changed ticket MK-TKT-${String(row.id).padStart(3, "0")} status from ${row.status} to ${status}`
+    `Changed ticket MK-TKT-${String(row.id).padStart(3, "0")} status to ${status}`
   );
 
   res.json({
@@ -228,12 +228,18 @@ async function updateStatus(req, res) {
 async function addComment(req, res) {
   const message = v.text(req.body, "message", "Comment", {
     required: true,
-    max: 5000,
+    max: 10000,
   });
+
+  const author =
+    req.user?.name ||
+    req.user?.full_name ||
+    req.user?.username ||
+    "Super Admin";
 
   const row = await model.addComment(
     req.params.id,
-    req.user.name,
+    author,
     message
   );
 
@@ -241,7 +247,7 @@ async function addComment(req, res) {
     req,
     "Update",
     "Support & Tickets",
-    `Added comment on MK-TKT-${String(row.id).padStart(3, "0")}`
+    `Added internal note on MK-TKT-${String(row.id).padStart(3, "0")}`
   );
 
   res.status(201).json({

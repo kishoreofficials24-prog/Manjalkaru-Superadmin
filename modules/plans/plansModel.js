@@ -2,82 +2,134 @@
 const db = require("../../lib/db");
 const { parseId } = require("../../lib/utils");
 
+// Convert a database row into a consistent API model.
+function normalizePlan(row) {
+  if (!row) return null;
+
+  let features = row.features ?? [];
+
+  if (typeof features === "string") {
+    try {
+      features = JSON.parse(features);
+    } catch {
+      features = [];
+    }
+  }
+
+  if (!Array.isArray(features)) {
+    features = [];
+  }
+
+  return {
+    id: row.id,
+    name: row.plan_name,
+    planName: row.plan_name,
+    monthlyPrice: String(row.monthly_price),
+    annualPrice: String(row.annual_price),
+    features,
+    status: row.status || "active",
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+// Find a plan by ID.
 async function findById(id) {
-  const [row] = await db.query(
-    "SELECT * FROM plans WHERE id = ?",
-    [parseId(id)]
+  const planId = parseId(id);
+
+  const rows = await db.query(
+    `SELECT
+       id,
+       plan_name,
+       monthly_price,
+       annual_price,
+       features,
+       status,
+       created_at,
+       updated_at
+     FROM subscription_plans
+     WHERE id = ?
+     LIMIT 1`,
+    [planId]
   );
 
-  return row || null;
+  return normalizePlan(rows[0] || null);
 }
 
+// Get all plans.
 async function getAll() {
-  return db.query("SELECT * FROM plans ORDER BY id DESC");
-}
-
-async function findByPlanCode(planCode, currentId = 0) {
-  const [row] = await db.query(
-    "SELECT id FROM plans WHERE plan_code = ? AND id <> ?",
-    [planCode, currentId]
+  const rows = await db.query(
+    `SELECT
+       id,
+       plan_name,
+       monthly_price,
+       annual_price,
+       features,
+       status,
+       created_at,
+       updated_at
+     FROM subscription_plans
+     ORDER BY id DESC`
   );
 
-  return row || null;
+  return rows.map(normalizePlan);
 }
 
-async function create(data, createdAt) {
+// Find a plan by its unique name.
+async function findByPlanCode(planName, currentId = 0) {
+  const rows = await db.query(
+    `SELECT id
+     FROM subscription_plans
+     WHERE LOWER(plan_name) = LOWER(?)
+       AND id <> ?
+     LIMIT 1`,
+    [planName, parseId(currentId)]
+  );
+
+  return rows[0] || null;
+}
+
+// Create a subscription plan.
+async function create(data) {
   const result = await db.query(
-    `INSERT INTO plans (
-      plan_code, name, product, description, billing_cycle,
-      price, setup_fee, trial_days, status, popular, features,
-      limit_users, limit_transactions, limit_storage, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO subscription_plans (
+       plan_name,
+       monthly_price,
+       annual_price,
+       features,
+       status
+     ) VALUES (?, ?, ?, ?, ?)`,
     [
-      data.planCode,
       data.name,
-      data.product,
-      data.description,
-      data.billingCycle,
-      data.price,
-      data.setupFee,
-      data.trialDays,
-      data.status,
-      data.popular,
-      JSON.stringify(data.features),
-      data.limitUsers,
-      data.limitTransactions,
-      data.limitStorage,
-      createdAt,
+      data.monthlyPrice,
+      data.annualPrice,
+      JSON.stringify(data.features || []),
+      data.status.toLowerCase(),
     ]
   );
 
   return findById(result.insertId);
 }
 
+// Update a subscription plan.
 async function update(id, data) {
   const planId = parseId(id);
 
   await db.query(
-    `UPDATE plans SET
-      plan_code = ?, name = ?, product = ?, description = ?,
-      billing_cycle = ?, price = ?, setup_fee = ?, trial_days = ?,
-      status = ?, popular = ?, features = ?, limit_users = ?,
-      limit_transactions = ?, limit_storage = ?
-    WHERE id = ?`,
+    `UPDATE subscription_plans
+     SET
+       plan_name = ?,
+       monthly_price = ?,
+       annual_price = ?,
+       features = ?,
+       status = ?
+     WHERE id = ?`,
     [
-      data.planCode,
       data.name,
-      data.product,
-      data.description,
-      data.billingCycle,
-      data.price,
-      data.setupFee,
-      data.trialDays,
-      data.status,
-      data.popular,
-      JSON.stringify(data.features),
-      data.limitUsers,
-      data.limitTransactions,
-      data.limitStorage,
+      data.monthlyPrice,
+      data.annualPrice,
+      JSON.stringify(data.features || []),
+      data.status.toLowerCase(),
       planId,
     ]
   );
@@ -85,31 +137,24 @@ async function update(id, data) {
   return findById(planId);
 }
 
+// Update active/inactive status.
 async function updateStatus(id, status) {
   const planId = parseId(id);
 
   await db.query(
-    "UPDATE plans SET status = ? WHERE id = ?",
-    [status, planId]
+    `UPDATE subscription_plans
+     SET status = ?
+     WHERE id = ?`,
+    [status.toLowerCase(), planId]
   );
 
   return findById(planId);
 }
 
-async function updatePopular(id, popular) {
-  const planId = parseId(id);
-
-  await db.query(
-    "UPDATE plans SET popular = ? WHERE id = ?",
-    [popular, planId]
-  );
-
-  return findById(planId);
-}
-
+// Delete a plan.
 async function remove(id) {
   return db.query(
-    "DELETE FROM plans WHERE id = ?",
+    `DELETE FROM subscription_plans WHERE id = ?`,
     [parseId(id)]
   );
 }
@@ -121,6 +166,5 @@ module.exports = {
   create,
   update,
   updateStatus,
-  updatePopular,
   remove,
 };

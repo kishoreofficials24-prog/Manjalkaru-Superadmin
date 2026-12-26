@@ -2,218 +2,288 @@
 const departmentsModel = require("./departmentsModel");
 const v = require("../../lib/validate");
 const { logActivity } = require("../../lib/activity");
-const { HttpError, parseId, formatDate, now } = require("../../lib/utils");
+const { HttpError, parseId } = require("../../lib/utils");
 
-const STATUS_OPTIONS = ["Active", "Inactive"];
+const STATUS_OPTIONS = ["active", "inactive"];
 
-function toJson(row, employees = []) {
-  return {
-    id: row.id,
-    code: row.code,
-    name: row.name,
-    head: row.head,
-    description: row.description || "",
-    location: row.location,
-    budget: row.budget,
-    status: row.status,
-    createdDate: row.created_date,
-    employees,
-    createdAt: formatDate(row.created_at),
-  };
+// Resolve the tenant from the authenticated user.
+// Super admins must explicitly select a tenant.
+function getTenantId(req) {
+  const role = String(req.user?.role || "").toLowerCase();
+
+  if (role === "super_admin") {
+    const requestedTenantId = req.get("X-Tenant-Id");
+
+    if (!requestedTenantId) {
+      throw new HttpError(
+        400,
+        "Please specify a tenant using the X-Tenant-Id header."
+      );
+    }
+
+    return parseId(requestedTenantId);
+  }
+
+  if (req.user?.tenant_id == null) {
+    throw new HttpError(403, "Tenant access is required.");
+  }
+
+  return parseId(String(req.user.tenant_id));
 }
 
+// Validate request body against the real departments schema.
 function readBody(body = {}) {
-  const data = {
-    code: v.text(body, "code", "Department code", {
-      required: true,
-      max: 60,
-    }),
+  return {
     name: v.text(body, "name", "Department name", {
       required: true,
-      max: 100,
-    }),
-    head: v.text(body, "head", "Department head", {
       max: 150,
     }),
     description: v.text(body, "description", "Description", {
       max: 5000,
-    }),
-    location: v.text(body, "location", "Location", {
-      max: 150,
-    }),
-    budget: v.money(body, "budget", "Budget", {
-      required: true,
     }),
     status: v.oneOf(
       body,
       "status",
       "Status",
       STATUS_OPTIONS,
-      "Active"
+      "active"
     ),
-    createdDate: v.date(body, "createdDate", "Created date", {
-      required: true,
-    }),
   };
-
-  data.code = data.code.toUpperCase();
-
-  return data;
 }
 
-async function findRow(id) {
-  const parsedId = parseId(id);
-  const row = await departmentsModel.findById(parsedId);
+// Validate status-only requests.
+function readStatus(body = {}) {
+  return v.oneOf(
+    body,
+    "status",
+    "Status",
+    STATUS_OPTIONS,
+    "active"
+  );
+}
+
+// Load a department and its employee names within the tenant.
+async function loadDepartment(id, tenantId) {
+  const row = await departmentsModel.findById(id, tenantId);
 
   if (!row) {
     throw new HttpError(404, "Department not found.");
   }
 
-  return row;
-}
-
-async function loadDepartment(id) {
-  const row = await findRow(id);
-  const employees = await departmentsModel.getEmployeeNames(row.name);
-
-  return toJson(row, employees);
-}
-
-async function checkDuplicates(data, currentId = 0) {
-  const sameCode = await departmentsModel.findDuplicateCode(
-    data.code,
-    currentId
+  const employees = await departmentsModel.getEmployeeNames(
+    row.id,
+    tenantId
   );
 
-  if (sameCode) {
-    throw new HttpError(409, "This department code already exists.");
-  }
-
-  const sameName = await departmentsModel.findDuplicateName(
-    data.name,
-    currentId
-  );
-
-  if (sameName) {
-    throw new HttpError(409, "This department name already exists.");
-  }
+  return {
+    ...row,
+    employees,
+  };
 }
 
 // GET /api/departments
 async function getAll(req, res) {
-  const rows = await departmentsModel.getAll();
-  const data = [];
+  const tenantId = getTenantId(req);
+  const rows = await departmentsModel.getAll(tenantId);
 
-  for (const row of rows) {
-    const employees = await departmentsModel.getEmployeeNames(row.name);
-    data.push(toJson(row, employees));
-  }
+  const departments = await Promise.all(
+    rows.map(async (row) => {
+      const employees = await departmentsModel.getEmployeeNames(
+        row.id,
+        tenantId
+      );
 
-  res.json({ success: true, data });
+      return {
+        ...row,
+        employees,
+      };
+    })
+  );
+
+  res.json({
+    success: true,
+    data: departments,
+  });
 }
 
 // GET /api/departments/:id
 async function getById(req, res) {
+  const tenantId = getTenantId(req);
+  const department = await loadDepartment(req.params.id, tenantId);
+
   res.json({
     success: true,
-    data: await loadDepartment(req.params.id),
+    data: department,
   });
 }
 
 // POST /api/departments
 async function create(req, res) {
+  const tenantId = getTenantId(req);
   const data = readBody(req.body);
 
-  await checkDuplicates(data);
+  const duplicate = await departmentsModel.findDuplicateName(
+    data.name,
+    tenantId
+  );
 
-  const result = await departmentsModel.create({
+  if (duplicate) {
+    throw new HttpError(
+      409,
+      "This department name already exists in this tenant."
+    );
+  }
+
+  const department = await departmentsModel.create({
     ...data,
-    createdAt: now(),
+    tenantId,
   });
 
-  await logActivity(
-    req,
-    "Create",
-    "Departments",
-    `Created department ${data.name}`
+  await logActivity({
+    userId: req.user.id,
+    action: "Created department",
+    details: `Created department: ${department.name}`,
+  });
+
+  const employees = await departmentsModel.getEmployeeNames(
+    department.id,
+    tenantId
   );
 
   res.status(201).json({
     success: true,
-    data: await loadDepartment(result.insertId),
+    message: "Department created successfully.",
+    data: {
+      ...department,
+      employees,
+    },
   });
 }
 
 // PUT /api/departments/:id
 async function update(req, res) {
-  const row = await findRow(req.params.id);
+  const tenantId = getTenantId(req);
+  const departmentId = parseId(String(req.params.id));
   const data = readBody(req.body);
 
-  await checkDuplicates(data, row.id);
+  const existing = await departmentsModel.findById(
+    departmentId,
+    tenantId
+  );
 
-  await departmentsModel.update(row.id, data, row.name);
+  if (!existing) {
+    throw new HttpError(404, "Department not found.");
+  }
 
-  await logActivity(
-    req,
-    "Update",
-    "Departments",
-    `Updated department ${data.name}`
+  const duplicate = await departmentsModel.findDuplicateName(
+    data.name,
+    tenantId,
+    departmentId
+  );
+
+  if (duplicate) {
+    throw new HttpError(
+      409,
+      "This department name already exists in this tenant."
+    );
+  }
+
+  const updated = await departmentsModel.update(
+    departmentId,
+    data,
+    tenantId
+  );
+
+  await logActivity({
+    userId: req.user.id,
+    action: "Updated department",
+    details: `Updated department: ${updated.name}`,
+  });
+
+  const employees = await departmentsModel.getEmployeeNames(
+    departmentId,
+    tenantId
   );
 
   res.json({
     success: true,
-    data: await loadDepartment(req.params.id),
+    message: "Department updated successfully.",
+    data: {
+      ...updated,
+      employees,
+    },
   });
 }
 
 // PATCH /api/departments/:id/status
 async function updateStatus(req, res) {
-  const row = await findRow(req.params.id);
+  const tenantId = getTenantId(req);
+  const departmentId = parseId(String(req.params.id));
+  const status = readStatus(req.body);
 
-  const status = v.oneOf(
-    req.body,
-    "status",
-    "Status",
-    STATUS_OPTIONS
+  const existing = await departmentsModel.findById(
+    departmentId,
+    tenantId
   );
 
-  await departmentsModel.updateStatus(row.id, status);
+  if (!existing) {
+    throw new HttpError(404, "Department not found.");
+  }
 
-  await logActivity(
-    req,
-    "Update",
-    "Departments",
-    `Changed department ${row.name} status to ${status}`
+  const updated = await departmentsModel.updateStatus(
+    departmentId,
+    status,
+    tenantId
+  );
+
+  await logActivity({
+    userId: req.user.id,
+    action: "Updated department status",
+    details: `Changed department "${updated.name}" status to ${updated.status}`,
+  });
+
+  const employees = await departmentsModel.getEmployeeNames(
+    departmentId,
+    tenantId
   );
 
   res.json({
     success: true,
-    data: await loadDepartment(req.params.id),
+    message: "Department status updated successfully.",
+    data: {
+      ...updated,
+      employees,
+    },
   });
 }
 
 // DELETE /api/departments/:id
 async function remove(req, res) {
-  const row = await findRow(req.params.id);
-  const employees = await departmentsModel.getEmployeeNames(row.name);
+  const tenantId = getTenantId(req);
+  const departmentId = parseId(String(req.params.id));
 
-  if (employees.length > 0) {
-    throw new HttpError(
-      409,
-      "This department has employees assigned. Reassign them before deleting the department."
-    );
-  }
-
-  await departmentsModel.remove(row.id);
-
-  await logActivity(
-    req,
-    "Delete",
-    "Departments",
-    `Deleted department ${row.name}`
+  const existing = await departmentsModel.findById(
+    departmentId,
+    tenantId
   );
 
-  res.json({ success: true });
+  if (!existing) {
+    throw new HttpError(404, "Department not found.");
+  }
+
+  await departmentsModel.remove(departmentId, tenantId);
+
+  await logActivity({
+    userId: req.user.id,
+    action: "Deleted department",
+    details: `Deleted department: ${existing.name}`,
+  });
+
+  res.json({
+    success: true,
+    message: "Department deleted successfully.",
+    data: existing,
+  });
 }
 
 module.exports = {
